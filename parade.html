@@ -236,13 +236,75 @@ function buildBikeFrame(frameColor) {
   V(v, 2, 4.0, -1.5, 0x222222, 0.5, 0.5, 0.5);
   V(v, 2, 4.0, 1.5, 0x222222, 0.5, 0.5, 0.5);
 
-  // Crank arm + pedals (decorative; crank will spin slightly via separate piece if desired)
+  // Bottom bracket housing (the bearing the crank spins through — does NOT rotate)
   V(v, 0, 1.5, -0.6, METAL, 0.3, 0.3, 0.4);
   V(v, 0, 1.5, 0.6, METAL, 0.3, 0.3, 0.4);
-  V(v, 0, 1.1, -0.85, 0x222222, 0.6, 0.25, 0.3);
-  V(v, 0, 1.1, 0.85, 0x222222, 0.6, 0.25, 0.3);
+  V(v, 0, 1.5, 0, METAL, 0.45, 0.45, 1.0);
 
   return buildFromVoxels(v);
+}
+
+// ============ Crank (rotates around the bottom bracket, driven by the pelican) ============
+function buildCrank() {
+  const v = [];
+  const ARM = 0x2c2c33;
+  const PEDAL = 0x141418;
+  const PEDAL_TRIM = 0xc4c4cc;
+  const CHAINRING = 0xb0b0b8;
+  const CHAINRING_TOOTH = 0x808088;
+
+  // Chainring on drive side (-Z), so pelican looks like it's powering a real gear
+  const cr = 0.55;
+  const teeth = 14;
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    V(v, Math.cos(a) * cr, Math.sin(a) * cr, -0.78,
+      i % 2 === 0 ? CHAINRING : CHAINRING_TOOTH, 0.18, 0.18, 0.12);
+  }
+  // Chainring spider arms
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    for (let r = 0.1; r < cr - 0.05; r += 0.18) {
+      V(v, Math.cos(a) * r, Math.sin(a) * r, -0.78, CHAINRING, 0.1, 0.1, 0.08);
+    }
+  }
+
+  // Crank arms (180° apart, on opposite sides of the bottom bracket)
+  // Left (-Z) arm points along +Y before rotation; right (+Z) arm points along -Y
+  const armLen = 0.95;
+  V(v, 0, armLen / 2, -0.6, ARM, 0.26, armLen, 0.22);
+  V(v, 0, -armLen / 2, 0.6, ARM, 0.26, armLen, 0.22);
+
+  // Pedal blocks at the ends of the arms
+  V(v, 0.18, armLen, -0.9, PEDAL, 0.75, 0.28, 0.4);
+  V(v, 0.18, -armLen, 0.9, PEDAL, 0.75, 0.28, 0.4);
+  // Pedal axle trim (the bit that pokes through)
+  V(v, 0, armLen, -0.75, PEDAL_TRIM, 0.18, 0.18, 0.2);
+  V(v, 0, -armLen, 0.75, PEDAL_TRIM, 0.18, 0.18, 0.2);
+
+  return buildFromVoxels(v);
+}
+
+// ============ Pelican Foot (sits on a pedal, stays upright as crank rotates) ============
+function buildFoot(footColor = 0xff7733) {
+  const v = [];
+  // Foot pad
+  V(v, 0, 0.18, 0, footColor, 0.78, 0.26, 0.52);
+  // Webbed toes (three voxel toes sticking forward)
+  V(v, 0.45, 0.12, -0.15, footColor, 0.3, 0.18, 0.18);
+  V(v, 0.5, 0.12, 0, footColor, 0.3, 0.18, 0.18);
+  V(v, 0.45, 0.12, 0.15, footColor, 0.3, 0.18, 0.18);
+  return buildFromVoxels(v);
+}
+
+// ============ Pelican Leg (single thin segment that stretches hip → foot each frame) ============
+function buildLeg(legColor = 0xff7733) {
+  const geo = new THREE.BoxGeometry(0.32, 1, 0.32);
+  // Anchor at top so scale.y stretches downward from the hip
+  geo.translate(0, -0.5, 0);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: legColor }));
+  mesh.castShadow = true;
+  return mesh;
 }
 
 // ============ Spinning Wheel ============
@@ -344,6 +406,15 @@ function buildFish() {
   return buildFromVoxels(v);
 }
 
+// Geometry constants used to animate the drivetrain
+const BOTTOM_BRACKET = new THREE.Vector3(0, 1.5, 0);
+const CRANK_ARM_LEN = 0.95;
+const FOOT_PAD_OFFSET_Y = 0.32; // how far the foot sits above the pedal pivot
+const PEDAL_Z_LEFT = -0.9;
+const PEDAL_Z_RIGHT = 0.9;
+const HIP_LEFT = new THREE.Vector3(0.15, 3.45, -0.85);
+const HIP_RIGHT = new THREE.Vector3(0.15, 3.45, 0.85);
+
 // ============ Pelican + Bike Assembly ============
 function buildParadeUnit(opts = {}) {
   const group = new THREE.Group();
@@ -352,6 +423,24 @@ function buildParadeUnit(opts = {}) {
 
   const frame = buildBikeFrame(frameColor);
   group.add(frame);
+
+  // Crank (spins; carries the pedals)
+  const crank = buildCrank();
+  crank.position.copy(BOTTOM_BRACKET);
+  group.add(crank);
+
+  // Pelican legs (stretch hip → foot each frame)
+  const legColor = palette.feet ?? 0xff7733;
+  const legL = buildLeg(legColor);
+  const legR = buildLeg(legColor);
+  group.add(legL);
+  group.add(legR);
+
+  // Pelican feet (sit on the pedals, stay upright)
+  const footL = buildFoot(legColor);
+  const footR = buildFoot(legColor);
+  group.add(footL);
+  group.add(footR);
 
   // Wheels
   const wheelBack = buildWheel();
@@ -387,6 +476,9 @@ function buildParadeUnit(opts = {}) {
 
   group.userData = {
     wheels: [wheelBack, wheelFront],
+    crank,
+    legs: [legL, legR],
+    feet: [footL, footR],
     pelican,
     basket,
     fish,
@@ -718,16 +810,59 @@ scene.add(ground);
 // ============ Animation ============
 const clock = new THREE.Clock();
 function animate() {
-  const t = clock.getElapsedTime();
   const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
 
-  // Wheels spin + parade marches forward + bobbing pelicans
+  // Pedaling drives wheels: crank + wheels share the same angular speed source (gear ratio 2:1)
+  const CRANK_SPEED = 2.0; // rad/s
+  const GEAR_RATIO = 2.2;
+  const _hip = new THREE.Vector3();
+  const _foot = new THREE.Vector3();
+  const _dir = new THREE.Vector3();
+  const _up = new THREE.Vector3(0, 1, 0);
+
   for (const u of paradeUnits) {
-    for (const w of u.userData.wheels) w.rotation.z -= dt * 3.2;
-    u.userData.pelican.position.y = 3.6 + Math.sin(t * 4 + u.userData.bobPhase) * 0.12;
-    u.userData.pelican.rotation.z = Math.sin(t * 4 + u.userData.bobPhase) * 0.03;
+    // Crank spins; wheels spin GEAR_RATIO× faster (driven by the crank)
+    const dTheta = dt * CRANK_SPEED;
+    u.userData.crank.rotation.z -= dTheta;
+    for (const w of u.userData.wheels) w.rotation.z -= dTheta * GEAR_RATIO;
+
+    // Position feet at the current pedal locations; keep them upright
+    const theta = u.userData.crank.rotation.z;
+    const sinT = Math.sin(theta), cosT = Math.cos(theta);
+    // Left arm starts pointing +Y; after rotation: (-armLen·sinθ, armLen·cosθ)
+    const lX = -CRANK_ARM_LEN * sinT;
+    const lY = CRANK_ARM_LEN * cosT;
+    // Right arm starts pointing -Y; 180° opposite of left
+    const rX = CRANK_ARM_LEN * sinT;
+    const rY = -CRANK_ARM_LEN * cosT;
+
+    const bb = BOTTOM_BRACKET;
+    u.userData.feet[0].position.set(bb.x + lX + 0.18, bb.y + lY + FOOT_PAD_OFFSET_Y, PEDAL_Z_LEFT);
+    u.userData.feet[1].position.set(bb.x + rX + 0.18, bb.y + rY + FOOT_PAD_OFFSET_Y, PEDAL_Z_RIGHT);
+
+    // Stretch legs from hips to feet
+    for (let i = 0; i < 2; i++) {
+      _hip.copy(i === 0 ? HIP_LEFT : HIP_RIGHT);
+      _foot.copy(u.userData.feet[i].position);
+      // Leg ends a bit above the foot pad so it visually meets the ankle
+      _foot.y += 0.15;
+      _dir.subVectors(_hip, _foot);
+      const len = _dir.length();
+      const leg = u.userData.legs[i];
+      leg.position.copy(_hip);
+      _dir.normalize();
+      // Geometry's anchor is at the top (+Y end); rotate so its -Y axis points from hip toward foot
+      leg.quaternion.setFromUnitVectors(_up, _dir);
+      leg.scale.set(1, len, 1);
+    }
+
+    // Pelican rocks gently in sync with the pedal stroke (twice per crank revolution)
+    u.userData.pelican.position.y = 3.6 + Math.sin(theta * 2 + u.userData.bobPhase) * 0.12;
+    u.userData.pelican.rotation.z = Math.sin(theta * 2 + u.userData.bobPhase) * 0.04;
     u.userData.flag.rotation.y = Math.sin(t * 3 + u.userData.bobPhase) * 0.25;
     u.userData.fish.rotation.z = 0.15 + Math.sin(t * 5 + u.userData.bobPhase) * 0.12;
+
     // Parade marches along X, looping
     u.position.x += dt * 1.6;
     if (u.position.x > 48) u.position.x = -48;
