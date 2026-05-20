@@ -1,0 +1,899 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Voxel Pelican Bicycle Parade</title>
+<style>
+  html, body { margin: 0; padding: 0; overflow: hidden; height: 100%; background: #87CEEB; font-family: system-ui, -apple-system, sans-serif; }
+  #info {
+    position: absolute; top: 14px; left: 50%; transform: translateX(-50%);
+    color: #fff; text-align: center; pointer-events: none;
+    text-shadow: 0 2px 6px rgba(0,0,0,0.45);
+    z-index: 10;
+  }
+  #info h1 { margin: 0 0 4px; font-size: 22px; letter-spacing: 0.5px; }
+  #info p { margin: 0; font-size: 13px; opacity: 0.92; }
+  #loading {
+    position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+    color: #fff; font-size: 18px; background: #87CEEB; z-index: 20;
+  }
+</style>
+</head>
+<body>
+<div id="info">
+  <h1>Voxel Pelican Bicycle Parade</h1>
+  <p>Drag to orbit · Scroll to zoom</p>
+</div>
+<div id="loading">Loading parade…</div>
+
+<script type="importmap">
+{
+  "imports": {
+    "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+    "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+  }
+}
+</script>
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
+
+// ============ Renderer / Scene ============
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x87ceeb);
+scene.fog = new THREE.Fog(0xb8dff0, 70, 220);
+
+const camera = new THREE.PerspectiveCamera(48, innerWidth / innerHeight, 0.1, 600);
+camera.position.set(34, 22, 40);
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+document.body.appendChild(renderer.domElement);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.minDistance = 12;
+controls.maxDistance = 160;
+controls.maxPolarAngle = Math.PI * 0.49;
+controls.target.set(0, 5, 0);
+
+// ============ Lights ============
+scene.add(new THREE.HemisphereLight(0xffffff, 0x445566, 0.55));
+
+const sun = new THREE.DirectionalLight(0xfff2cf, 1.1);
+sun.position.set(30, 55, 25);
+sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.camera.left = -60;
+sun.shadow.camera.right = 60;
+sun.shadow.camera.top = 50;
+sun.shadow.camera.bottom = -50;
+sun.shadow.camera.near = 1;
+sun.shadow.camera.far = 150;
+sun.shadow.bias = -0.0005;
+scene.add(sun);
+
+scene.add(new THREE.AmbientLight(0xffffff, 0.45));
+
+// ============ Voxel Builder ============
+function buildFromVoxels(voxels) {
+  // voxels: [{x,y,z,color, sx?,sy?,sz?}]
+  const byColor = new Map();
+  for (const v of voxels) {
+    const sx = v.sx ?? 1, sy = v.sy ?? 1, sz = v.sz ?? 1;
+    const g = new THREE.BoxGeometry(sx, sy, sz);
+    g.translate(v.x, v.y, v.z);
+    if (!byColor.has(v.color)) byColor.set(v.color, []);
+    byColor.get(v.color).push(g);
+  }
+  const group = new THREE.Group();
+  for (const [color, geos] of byColor) {
+    const merged = mergeGeometries(geos);
+    for (const g of geos) g.dispose();
+    const mat = new THREE.MeshLambertMaterial({ color });
+    const mesh = new THREE.Mesh(merged, mat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    group.add(mesh);
+  }
+  return group;
+}
+
+const V = (arr, x, y, z, color, sx=1, sy=1, sz=1) => arr.push({ x, y, z, color, sx, sy, sz });
+const fill = (arr, x1, y1, z1, x2, y2, z2, color) => {
+  for (let x = x1; x <= x2; x++)
+    for (let y = y1; y <= y2; y++)
+      for (let z = z1; z <= z2; z++)
+        arr.push({ x, y, z, color });
+};
+
+// ============ Pelican ============
+function buildPelican(palette = {}) {
+  const W = palette.feather ?? 0xfafafa;
+  const SHADE = palette.shade ?? 0xe8e8e8;
+  const BEAK = palette.beak ?? 0xffb13a;
+  const POUCH = palette.pouch ?? 0xffd56b;
+  const PINK = palette.pink ?? 0xffc1b0;
+  const EYE_W = 0xffffff;
+  const EYE_B = 0x121212;
+  const HAT = palette.hat ?? 0xc63838;
+
+  const v = [];
+
+  // ---- Body (facing +X) ----
+  // Sitting torso, roundish
+  fill(v, -2, 0, -1, 1, 0, 1, W);          // belly bottom layer
+  fill(v, -2, 1, -2, 2, 3, 2, W);          // main torso
+  // Trim corners for roundness
+  const corners = [
+    [-2, 1, -2], [-2, 1, 2], [2, 1, -2], [2, 1, 2],
+    [-2, 3, -2], [-2, 3, 2], [2, 3, -2], [2, 3, 2]
+  ];
+  // Remove corner voxels we just added (filter manually after fill):
+  // simpler: just overwrite by adding shade voxels at those corners (visual softening)
+  for (const [cx, cy, cz] of corners) V(v, cx, cy, cz, SHADE);
+
+  // Belly highlight
+  fill(v, 1, 1, -1, 2, 2, 1, W);
+
+  // ---- Wings (folded along sides) ----
+  fill(v, -2, 1, -3, 1, 3, -3, W);
+  fill(v, -2, 1, 3, 1, 3, 3, W);
+  // Wing tips a little lower & shaded
+  V(v, 1, 1, -3, SHADE);
+  V(v, 1, 1, 3, SHADE);
+  V(v, -2, 1, -3, SHADE);
+  V(v, -2, 1, 3, SHADE);
+
+  // ---- Tail ----
+  V(v, -3, 2, 0, W);
+  V(v, -3, 2, -1, SHADE);
+  V(v, -3, 2, 1, SHADE);
+
+  // ---- Neck ----
+  fill(v, 1, 4, -1, 2, 5, 1, W);
+
+  // ---- Head ----
+  fill(v, 1, 6, -1, 3, 7, 1, W);
+  // Pink cheeks
+  V(v, 2, 6, -2, PINK, 0.4, 0.4, 0.4);
+  V(v, 2, 6, 2, PINK, 0.4, 0.4, 0.4);
+
+  // ---- Eyes (small white sclera with black pupil) ----
+  V(v, 3, 7, -1.55, EYE_W, 0.6, 0.6, 0.3);
+  V(v, 3, 7, 1.55, EYE_W, 0.6, 0.6, 0.3);
+  V(v, 3.15, 7, -1.75, EYE_B, 0.35, 0.35, 0.2);
+  V(v, 3.15, 7, 1.75, EYE_B, 0.35, 0.35, 0.2);
+
+  // ---- Beak (upper) ----
+  fill(v, 4, 6, 0, 7, 6, 0, BEAK);
+  V(v, 4, 6, -1, BEAK);
+  V(v, 4, 6, 1, BEAK);
+  V(v, 5, 6, -1, BEAK);
+  V(v, 5, 6, 1, BEAK);
+  // Beak tip downturn
+  V(v, 7, 5.6, 0, BEAK, 1, 0.5, 1);
+
+  // ---- Pouch (under beak) ----
+  fill(v, 4, 5, 0, 5, 5, 0, POUCH);
+  V(v, 4, 5, -1, POUCH);
+  V(v, 4, 5, 1, POUCH);
+  V(v, 4, 4.4, 0, POUCH, 1.4, 0.8, 1.2);
+
+  // ---- Top tuft / cute crest ----
+  V(v, 2, 8, 0, W, 0.6, 0.6, 0.6);
+
+  // ---- Tiny parade hat ----
+  V(v, 2, 8.2, 0, HAT, 2.4, 0.4, 2.4); // brim
+  V(v, 2, 8.7, 0, HAT, 1.4, 0.9, 1.4); // crown
+  V(v, 2, 9.3, 0, 0xffe066, 1.6, 0.2, 1.6); // hatband
+  V(v, 2, 9.5, 0, 0xff6b6b, 0.4, 0.6, 0.4); // little feather
+
+  return buildFromVoxels(v);
+}
+
+// ============ Bicycle (frame only, wheels separate) ============
+function buildBikeFrame(frameColor) {
+  const v = [];
+  const F = frameColor;
+  const SEAT = 0x2a2a2a;
+  const HANDLE = 0x4a3020;
+  const METAL = 0xc4c4cc;
+
+  // Top tube
+  fill(v, -1, 3, 0, 1, 3, 0, F);
+  // Seat tube
+  fill(v, -2, 1, 0, -2, 3, 0, F);
+  // Down tube (slanted look using voxel steps)
+  V(v, -1, 2, 0, F);
+  V(v, 0, 2, 0, F);
+  V(v, 1, 2, 0, F);
+  // Chainstays
+  V(v, -1, 1, 0, F);
+  V(v, 0, 1, 0, F);
+  // Head tube
+  fill(v, 2, 2, 0, 2, 4, 0, F);
+  // Fork (front)
+  V(v, 2.4, 1.2, 0, F, 0.5, 1.8, 0.5);
+  // Rear fork
+  V(v, -2, 1.2, 0, F, 0.5, 1.8, 0.5);
+
+  // Seat
+  V(v, -2, 3.6, 0, SEAT, 1.8, 0.4, 1.2);
+  V(v, -2.4, 3.45, 0, SEAT, 0.4, 0.3, 0.6);
+
+  // Handlebars
+  V(v, 2, 4.2, 0, HANDLE, 0.4, 0.4, 2.4);
+  V(v, 2, 4.0, -1.3, HANDLE, 0.4, 0.6, 0.4);
+  V(v, 2, 4.0, 1.3, HANDLE, 0.4, 0.6, 0.4);
+  // Grips
+  V(v, 2, 4.0, -1.5, 0x222222, 0.5, 0.5, 0.5);
+  V(v, 2, 4.0, 1.5, 0x222222, 0.5, 0.5, 0.5);
+
+  // Bottom bracket housing (the bearing the crank spins through — does NOT rotate)
+  V(v, 0, 1.5, -0.6, METAL, 0.3, 0.3, 0.4);
+  V(v, 0, 1.5, 0.6, METAL, 0.3, 0.3, 0.4);
+  V(v, 0, 1.5, 0, METAL, 0.45, 0.45, 1.0);
+
+  return buildFromVoxels(v);
+}
+
+// ============ Crank (rotates around the bottom bracket, driven by the pelican) ============
+function buildCrank() {
+  const v = [];
+  const ARM = 0x2c2c33;
+  const PEDAL = 0x141418;
+  const PEDAL_TRIM = 0xc4c4cc;
+  const CHAINRING = 0xb0b0b8;
+  const CHAINRING_TOOTH = 0x808088;
+
+  // Chainring on drive side (-Z), so pelican looks like it's powering a real gear
+  const cr = 0.55;
+  const teeth = 14;
+  for (let i = 0; i < teeth; i++) {
+    const a = (i / teeth) * Math.PI * 2;
+    V(v, Math.cos(a) * cr, Math.sin(a) * cr, -0.78,
+      i % 2 === 0 ? CHAINRING : CHAINRING_TOOTH, 0.18, 0.18, 0.12);
+  }
+  // Chainring spider arms
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2;
+    for (let r = 0.1; r < cr - 0.05; r += 0.18) {
+      V(v, Math.cos(a) * r, Math.sin(a) * r, -0.78, CHAINRING, 0.1, 0.1, 0.08);
+    }
+  }
+
+  // Crank arms (180° apart, on opposite sides of the bottom bracket)
+  // Left (-Z) arm points along +Y before rotation; right (+Z) arm points along -Y
+  const armLen = 0.95;
+  V(v, 0, armLen / 2, -0.6, ARM, 0.26, armLen, 0.22);
+  V(v, 0, -armLen / 2, 0.6, ARM, 0.26, armLen, 0.22);
+
+  // Pedal blocks at the ends of the arms
+  V(v, 0.18, armLen, -0.9, PEDAL, 0.75, 0.28, 0.4);
+  V(v, 0.18, -armLen, 0.9, PEDAL, 0.75, 0.28, 0.4);
+  // Pedal axle trim (the bit that pokes through)
+  V(v, 0, armLen, -0.75, PEDAL_TRIM, 0.18, 0.18, 0.2);
+  V(v, 0, -armLen, 0.75, PEDAL_TRIM, 0.18, 0.18, 0.2);
+
+  return buildFromVoxels(v);
+}
+
+// ============ Pelican Foot (sits on a pedal, stays upright as crank rotates) ============
+function buildFoot(footColor = 0xff7733) {
+  const v = [];
+  // Foot pad
+  V(v, 0, 0.18, 0, footColor, 0.78, 0.26, 0.52);
+  // Webbed toes (three voxel toes sticking forward)
+  V(v, 0.45, 0.12, -0.15, footColor, 0.3, 0.18, 0.18);
+  V(v, 0.5, 0.12, 0, footColor, 0.3, 0.18, 0.18);
+  V(v, 0.45, 0.12, 0.15, footColor, 0.3, 0.18, 0.18);
+  return buildFromVoxels(v);
+}
+
+// ============ Pelican Leg (single thin segment that stretches hip → foot each frame) ============
+function buildLeg(legColor = 0xff7733) {
+  const geo = new THREE.BoxGeometry(0.32, 1, 0.32);
+  // Anchor at top so scale.y stretches downward from the hip
+  geo.translate(0, -0.5, 0);
+  const mesh = new THREE.Mesh(geo, new THREE.MeshLambertMaterial({ color: legColor }));
+  mesh.castShadow = true;
+  return mesh;
+}
+
+// ============ Spinning Wheel ============
+function buildWheel() {
+  const v = [];
+  const TIRE = 0x1a1a1a;
+  const RIM = 0xd6d6dc;
+  const SPOKE = 0xc0c0c8;
+  const HUB = 0x666670;
+
+  const R = 1.7;
+  // Tire (chunky voxel ring)
+  const tireSteps = 18;
+  for (let i = 0; i < tireSteps; i++) {
+    const a = (i / tireSteps) * Math.PI * 2;
+    const x = Math.cos(a) * R;
+    const y = Math.sin(a) * R;
+    V(v, x, y, 0, TIRE, 0.6, 0.6, 0.55);
+  }
+  // Inner rim
+  const rimSteps = 14;
+  for (let i = 0; i < rimSteps; i++) {
+    const a = (i / rimSteps) * Math.PI * 2;
+    const x = Math.cos(a) * (R - 0.45);
+    const y = Math.sin(a) * (R - 0.45);
+    V(v, x, y, 0, RIM, 0.32, 0.32, 0.3);
+  }
+  // Spokes
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2;
+    for (let r = 0.35; r < R - 0.45; r += 0.28) {
+      const x = Math.cos(a) * r;
+      const y = Math.sin(a) * r;
+      V(v, x, y, 0, SPOKE, 0.14, 0.14, 0.14);
+    }
+  }
+  // Hub
+  V(v, 0, 0, 0, HUB, 0.55, 0.55, 0.7);
+
+  return buildFromVoxels(v);
+}
+
+// ============ Basket + Fish ============
+function buildBasket() {
+  const v = [];
+  const W = 0xc69963;
+  const D = 0x8b5a35;
+  // Bottom
+  fill(v, -1, 0, -1, 1, 0, 1, D);
+  // Walls (woven look via alternating shades)
+  for (let y = 1; y <= 2; y++) {
+    for (let z = -1; z <= 1; z++) {
+      const c1 = ((y + z) % 2 === 0) ? W : D;
+      V(v, -1, y, z, c1);
+      const c2 = ((y + z) % 2 === 0) ? D : W;
+      V(v, 1, y, z, c2);
+    }
+    for (let x = -1; x <= 1; x++) {
+      const c1 = ((y + x) % 2 === 0) ? D : W;
+      V(v, x, y, -1, c1);
+      const c2 = ((y + x) % 2 === 0) ? W : D;
+      V(v, x, y, 1, c2);
+    }
+  }
+  // Rim
+  for (let x = -1; x <= 1; x++) {
+    V(v, x, 2.5, -1, D, 1, 0.3, 1);
+    V(v, x, 2.5, 1, D, 1, 0.3, 1);
+  }
+  for (let z = -1; z <= 1; z++) {
+    V(v, -1, 2.5, z, D, 1, 0.3, 1);
+    V(v, 1, 2.5, z, D, 1, 0.3, 1);
+  }
+  return buildFromVoxels(v);
+}
+
+function buildFish() {
+  const v = [];
+  const A = 0xf4a261;
+  const B = 0xe76f51;
+  const W = 0xffffff;
+  const E = 0x111111;
+  // Body
+  fill(v, -1, 0, 0, 1, 0, 0, A);
+  V(v, 0, 1, 0, A);
+  V(v, 0, -0.5, 0, A);
+  // Stripes
+  V(v, 0, 0, 0.4, B, 0.4, 1, 0.3);
+  V(v, -0.6, 0, 0.4, B, 0.4, 1, 0.3);
+  // Tail
+  V(v, -1.8, 0, 0, B, 0.6, 0.6, 0.4);
+  V(v, -2.2, 0.3, 0, B, 0.4, 0.4, 0.3);
+  V(v, -2.2, -0.3, 0, B, 0.4, 0.4, 0.3);
+  // Eye
+  V(v, 1.1, 0.2, 0.3, W, 0.3, 0.3, 0.2);
+  V(v, 1.2, 0.2, 0.4, E, 0.18, 0.18, 0.1);
+  // Mouth (tiny dark voxel)
+  V(v, 1.3, -0.2, 0, E, 0.2, 0.15, 0.2);
+  return buildFromVoxels(v);
+}
+
+// Geometry constants used to animate the drivetrain
+const BOTTOM_BRACKET = new THREE.Vector3(0, 1.5, 0);
+const CRANK_ARM_LEN = 0.95;
+const FOOT_PAD_OFFSET_Y = 0.32; // how far the foot sits above the pedal pivot
+const PEDAL_Z_LEFT = -0.9;
+const PEDAL_Z_RIGHT = 0.9;
+const HIP_LEFT = new THREE.Vector3(0.15, 3.45, -0.85);
+const HIP_RIGHT = new THREE.Vector3(0.15, 3.45, 0.85);
+
+// ============ Pelican + Bike Assembly ============
+function buildParadeUnit(opts = {}) {
+  const group = new THREE.Group();
+  const palette = opts.palette ?? {};
+  const frameColor = opts.frameColor ?? 0xc63838;
+
+  const frame = buildBikeFrame(frameColor);
+  group.add(frame);
+
+  // Crank (spins; carries the pedals)
+  const crank = buildCrank();
+  crank.position.copy(BOTTOM_BRACKET);
+  group.add(crank);
+
+  // Pelican legs (stretch hip → foot each frame)
+  const legColor = palette.feet ?? 0xff7733;
+  const legL = buildLeg(legColor);
+  const legR = buildLeg(legColor);
+  group.add(legL);
+  group.add(legR);
+
+  // Pelican feet (sit on the pedals, stay upright)
+  const footL = buildFoot(legColor);
+  const footR = buildFoot(legColor);
+  group.add(footL);
+  group.add(footR);
+
+  // Wheels
+  const wheelBack = buildWheel();
+  wheelBack.position.set(-2, 1.7, 0);
+  group.add(wheelBack);
+
+  const wheelFront = buildWheel();
+  wheelFront.position.set(2.4, 1.7, 0);
+  group.add(wheelFront);
+
+  // Basket on handlebars
+  const basket = buildBasket();
+  basket.position.set(2.8, 3.0, 0);
+  basket.scale.setScalar(0.85);
+  group.add(basket);
+
+  const fish = buildFish();
+  fish.position.set(3.0, 4.4, 0);
+  fish.rotation.z = 0.15;
+  group.add(fish);
+
+  // Pelican perched on seat
+  const pelican = buildPelican(palette);
+  pelican.position.set(0.2, 3.6, 0);
+  pelican.scale.setScalar(0.6);
+  group.add(pelican);
+
+  // Tiny parade flag on back
+  const flag = buildFlag(palette.flag ?? 0xffd166);
+  flag.position.set(-2.6, 3.7, 0);
+  flag.scale.setScalar(0.6);
+  group.add(flag);
+
+  group.userData = {
+    wheels: [wheelBack, wheelFront],
+    crank,
+    legs: [legL, legR],
+    feet: [footL, footR],
+    pelican,
+    basket,
+    fish,
+    flag,
+    bobPhase: opts.bobPhase ?? Math.random() * Math.PI * 2
+  };
+  return group;
+}
+
+// ============ Flag ============
+function buildFlag(color) {
+  const v = [];
+  const POLE = 0x4a3020;
+  // Pole
+  for (let y = 0; y < 6; y++) V(v, 0, y, 0, POLE, 0.18, 1, 0.18);
+  // Triangle-ish flag
+  V(v, 0.6, 5, 0, color, 1, 0.8, 0.12);
+  V(v, 0.5, 4.2, 0, color, 0.8, 0.6, 0.12);
+  V(v, 0.4, 5.6, 0, color, 0.6, 0.4, 0.12);
+  V(v, 0, 5.9, 0, 0xffd700, 0.25, 0.25, 0.25); // pole top
+  return buildFromVoxels(v);
+}
+
+// ============ Pier ============
+function buildPier() {
+  const v = [];
+  const PLANK_A = 0xb87f50;
+  const PLANK_B = 0x9c6c44;
+  const PLANK_C = 0x8b5a35;
+  const POST = 0x5e3f24;
+
+  const length = 50;
+  const width = 8;
+  // Planks (running along X)
+  for (let x = -length; x <= length; x++) {
+    for (let z = -width / 2; z < width / 2; z++) {
+      const c = ((x + z) % 3 === 0) ? PLANK_C : ((x + z) % 2 === 0 ? PLANK_A : PLANK_B);
+      V(v, x, 0, z + 0.5, c, 1, 0.6, 1);
+    }
+  }
+  // Support posts
+  for (let x = -length; x <= length; x += 6) {
+    V(v, x, -2, -width / 2 + 0.5, POST, 0.7, 4, 0.7);
+    V(v, x, -2, width / 2 - 0.5, POST, 0.7, 4, 0.7);
+    // Diagonal braces (faked with stepped voxels)
+    V(v, x, -1, -width / 2 + 0.5, POST, 1.4, 0.3, 0.4);
+    V(v, x, -1, width / 2 - 0.5, POST, 1.4, 0.3, 0.4);
+  }
+  // Underside crossbeams
+  for (let x = -length; x <= length; x += 12) {
+    V(v, x, -0.6, 0, POST, 1.2, 0.5, width + 1);
+  }
+
+  return buildFromVoxels(v);
+}
+
+// ============ Reed (cattail) ============
+function buildReed() {
+  const v = [];
+  const STEM = 0x4a8c3a;
+  const STEM_D = 0x376a2b;
+  const TIP = 0x6b4a2a;
+  const height = 3 + Math.floor(Math.random() * 4);
+  for (let y = 0; y < height; y++) {
+    V(v, 0, y, 0, y % 2 === 0 ? STEM : STEM_D, 0.32, 1, 0.32);
+  }
+  // Cattail head
+  V(v, 0, height + 0.3, 0, TIP, 0.55, 1.2, 0.55);
+  V(v, 0, height + 1.1, 0, STEM_D, 0.15, 0.6, 0.15);
+  return buildFromVoxels(v);
+}
+
+// ============ Flower ============
+function buildFlower(color) {
+  const v = [];
+  const STEM = 0x4a8c3a;
+  const LEAF = 0x6aac4a;
+  const CENTER = 0xffe066;
+  for (let y = 0; y < 3; y++) V(v, 0, y, 0, STEM, 0.22, 1, 0.22);
+  V(v, 0.45, 1, 0, LEAF, 0.5, 0.3, 0.3);
+  V(v, -0.4, 1.6, 0.2, LEAF, 0.4, 0.25, 0.25);
+  // Petals
+  V(v, 0, 3.2, 0, CENTER, 0.5, 0.5, 0.5);
+  V(v, 0.6, 3.2, 0, color, 0.5, 0.5, 0.5);
+  V(v, -0.6, 3.2, 0, color, 0.5, 0.5, 0.5);
+  V(v, 0, 3.2, 0.6, color, 0.5, 0.5, 0.5);
+  V(v, 0, 3.2, -0.6, color, 0.5, 0.5, 0.5);
+  V(v, 0, 3.7, 0, color, 0.45, 0.45, 0.45);
+  return buildFromVoxels(v);
+}
+
+// ============ Cloud ============
+function buildCloud() {
+  // Clouds use unlit white material so they look bright from every angle
+  const group = new THREE.Group();
+  const blobs = [
+    [0, 0, 0, 3.0, 1.6, 2.0],
+    [-2, 0, 0.4, 1.8, 1.3, 1.6],
+    [2.2, 0.1, -0.3, 2.2, 1.4, 1.6],
+    [0.5, 0.9, 0.2, 2.2, 1.2, 1.4],
+    [-1.4, 0.7, -0.5, 1.4, 1.0, 1.2],
+    [1.6, -0.1, 0.8, 1.2, 0.8, 1.0]
+  ];
+  const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+  for (const [x, y, z, sx, sy, sz] of blobs) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+    m.position.set(x, y, z);
+    group.add(m);
+  }
+  return group;
+}
+
+// ============ Signpost ============
+function buildSignpost(label) {
+  const v = [];
+  const POST = 0x6b4530;
+  const SIGN = 0xddb070;
+  const TRIM = 0x8b5a35;
+  const ARROW = 0xc63838;
+  for (let y = 0; y < 5; y++) V(v, 0, y, 0, POST, 0.5, 1, 0.5);
+  // Sign board
+  V(v, 0.6, 4, 0, SIGN, 2.6, 1.6, 0.25);
+  // Trim
+  V(v, 0.6, 4.8, 0, TRIM, 2.8, 0.2, 0.3);
+  V(v, 0.6, 3.2, 0, TRIM, 2.8, 0.2, 0.3);
+  // Tiny arrow voxels
+  V(v, 1.7, 4, 0, ARROW, 0.4, 0.4, 0.3);
+  V(v, 1.4, 4.3, 0, ARROW, 0.4, 0.3, 0.3);
+  V(v, 1.4, 3.7, 0, ARROW, 0.4, 0.3, 0.3);
+  return buildFromVoxels(v);
+}
+
+// ============ Tree (background filler) ============
+function buildTree() {
+  const v = [];
+  const TRUNK = 0x6b4530;
+  const LEAF1 = 0x4a8c3a;
+  const LEAF2 = 0x3a7a2a;
+  for (let y = 0; y < 3; y++) V(v, 0, y, 0, TRUNK, 0.7, 1, 0.7);
+  // Leaves cluster
+  fill(v, -1, 3, -1, 1, 4, 1, LEAF1);
+  V(v, 0, 5, 0, LEAF1);
+  V(v, -2, 3.5, 0, LEAF2);
+  V(v, 2, 3.5, 0, LEAF2);
+  V(v, 0, 3.5, -2, LEAF2);
+  V(v, 0, 3.5, 2, LEAF2);
+  return buildFromVoxels(v);
+}
+
+// ============ Water ============
+function buildWater() {
+  const geo = new THREE.PlaneGeometry(300, 300, 60, 60);
+  const mat = new THREE.MeshLambertMaterial({
+    color: 0x4ea3d9,
+    transparent: true,
+    opacity: 0.88
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI / 2;
+  mesh.position.y = -1.6;
+  mesh.receiveShadow = true;
+  return mesh;
+}
+
+// ============ Sun (sky billboard) ============
+function buildSun() {
+  const g = new THREE.SphereGeometry(5, 16, 12);
+  const m = new THREE.MeshBasicMaterial({ color: 0xfff2a8 });
+  const sun = new THREE.Mesh(g, m);
+  sun.position.set(-60, 50, -80);
+  return sun;
+}
+
+// ============ Assemble Scene ============
+scene.add(buildWater());
+scene.add(buildSun());
+
+// Pier
+const pier = buildPier();
+pier.position.y = 1.5;
+scene.add(pier);
+
+// Pelican parade
+const palettes = [
+  { feather: 0xffffff, beak: 0xffb13a, pouch: 0xffd56b, hat: 0xc63838, flag: 0xffd166 },
+  { feather: 0xfff5e5, beak: 0xffa024, pouch: 0xffcf5b, hat: 0x118ab2, flag: 0x06d6a0 },
+  { feather: 0xfafafa, beak: 0xffbb45, pouch: 0xffe089, hat: 0x9b5de5, flag: 0xff6b6b },
+  { feather: 0xfffae0, beak: 0xff9a1f, pouch: 0xffc24b, hat: 0x06d6a0, flag: 0x118ab2 },
+  { feather: 0xffffff, beak: 0xffb13a, pouch: 0xffd56b, hat: 0xef476f, flag: 0xffd166 }
+];
+const frameColors = [0xc63838, 0x118ab2, 0x06d6a0, 0xef476f, 0xffd166];
+
+const paradeUnits = [];
+const PARADE_COUNT = 5;
+const SPACING = 9;
+for (let i = 0; i < PARADE_COUNT; i++) {
+  const u = buildParadeUnit({
+    palette: palettes[i % palettes.length],
+    frameColor: frameColors[i % frameColors.length],
+    bobPhase: i * 0.7
+  });
+  u.position.set(-((PARADE_COUNT - 1) / 2) * SPACING + i * SPACING, 1.8, 0);
+  // Slight zig-zag for charm
+  u.position.z = (i % 2 === 0 ? 0.3 : -0.3);
+  scene.add(u);
+  paradeUnits.push(u);
+}
+
+// Reeds in the water (avoid the pier corridor)
+const reeds = [];
+for (let i = 0; i < 55; i++) {
+  const reed = buildReed();
+  let x, z;
+  let tries = 0;
+  do {
+    x = (Math.random() - 0.5) * 120;
+    z = (Math.random() - 0.5) * 70;
+    tries++;
+  } while (Math.abs(z) < 5.5 && Math.abs(x) < 52 && tries < 8);
+  reed.position.set(x, -1.4, z);
+  reed.rotation.y = Math.random() * Math.PI;
+  reed.userData = { sway: Math.random() * Math.PI * 2 };
+  scene.add(reed);
+  reeds.push(reed);
+}
+
+// Flowers along the pier edges
+const flowerColors = [0xff6b9d, 0xffd166, 0xef476f, 0xc77dff, 0x80ed99, 0xff9a8b];
+for (let i = 0; i < 40; i++) {
+  const c = flowerColors[Math.floor(Math.random() * flowerColors.length)];
+  const f = buildFlower(c);
+  const onLeft = Math.random() < 0.5;
+  f.position.set(
+    -50 + Math.random() * 100,
+    1.55,
+    onLeft ? -4.5 + (Math.random() - 0.5) * 0.4 : 4.5 + (Math.random() - 0.5) * 0.4
+  );
+  f.scale.setScalar(0.5 + Math.random() * 0.3);
+  f.rotation.y = Math.random() * Math.PI;
+  scene.add(f);
+}
+
+// Signposts at intervals
+const signLocations = [-44, -22, 0, 22, 44];
+for (const sx of signLocations) {
+  for (const sz of [-4.2, 4.2]) {
+    const sp = buildSignpost();
+    sp.position.set(sx, 1.55, sz);
+    sp.rotation.y = sz > 0 ? Math.PI : 0;
+    scene.add(sp);
+  }
+}
+
+// Bunting (string of pennant flags between signposts)
+function buildBunting(x1, x2, z) {
+  const g = new THREE.Group();
+  const colors = [0xff6b6b, 0xffd166, 0x06d6a0, 0x118ab2, 0x9b5de5, 0xef476f];
+  const count = 14;
+  const stringMat = new THREE.MeshBasicMaterial({ color: 0x2c2c2c });
+  // Build the connecting string as small dark segments along the catenary
+  for (let i = 0; i < count * 4; i++) {
+    const t = i / (count * 4);
+    const x = x1 + (x2 - x1) * t;
+    const sag = Math.sin(t * Math.PI) * 0.6;
+    const s = new THREE.Mesh(new THREE.BoxGeometry((x2 - x1) / (count * 4) + 0.05, 0.08, 0.08), stringMat);
+    s.position.set(x, 6.0 - sag, z);
+    g.add(s);
+  }
+  // Pennant flags hanging off the string
+  for (let i = 0; i <= count; i++) {
+    const t = i / count;
+    const x = x1 + (x2 - x1) * t;
+    const sag = Math.sin(t * Math.PI) * 0.6;
+    const c = colors[i % colors.length];
+    const m = new THREE.Mesh(
+      new THREE.BoxGeometry(0.45, 0.7, 0.08),
+      new THREE.MeshLambertMaterial({ color: c })
+    );
+    m.position.set(x, 5.6 - sag, z);
+    m.rotation.z = (i % 2 === 0 ? 1 : -1) * 0.15;
+    m.castShadow = true;
+    g.add(m);
+  }
+  return g;
+}
+scene.add(buildBunting(-44, -22, -4.2));
+scene.add(buildBunting(-22, 0, -4.2));
+scene.add(buildBunting(0, 22, -4.2));
+scene.add(buildBunting(22, 44, -4.2));
+scene.add(buildBunting(-44, -22, 4.2));
+scene.add(buildBunting(-22, 0, 4.2));
+scene.add(buildBunting(0, 22, 4.2));
+scene.add(buildBunting(22, 44, 4.2));
+
+// Background trees on the far shore
+for (let i = 0; i < 24; i++) {
+  const t = buildTree();
+  const side = Math.random() < 0.5 ? -1 : 1;
+  t.position.set(-90 + Math.random() * 180, -1.6, side * (35 + Math.random() * 15));
+  t.scale.setScalar(1 + Math.random() * 0.6);
+  t.rotation.y = Math.random() * Math.PI;
+  scene.add(t);
+}
+
+// Clouds
+const clouds = [];
+for (let i = 0; i < 12; i++) {
+  const cloud = buildCloud();
+  cloud.position.set(
+    -80 + Math.random() * 160,
+    22 + Math.random() * 18,
+    -60 + Math.random() * 120
+  );
+  cloud.scale.setScalar(1.2 + Math.random() * 1.4);
+  cloud.userData = { driftSpeed: 0.3 + Math.random() * 0.4 };
+  scene.add(cloud);
+  clouds.push(cloud);
+}
+
+// Distant ground plane (so water doesn't show infinite blue at horizon weirdly)
+const groundGeo = new THREE.PlaneGeometry(800, 800);
+const groundMat = new THREE.MeshLambertMaterial({ color: 0x2a6a4a });
+const ground = new THREE.Mesh(groundGeo, groundMat);
+ground.rotation.x = -Math.PI / 2;
+ground.position.y = -2.5;
+ground.receiveShadow = true;
+scene.add(ground);
+
+// ============ Animation ============
+const clock = new THREE.Clock();
+function animate() {
+  const dt = Math.min(clock.getDelta(), 0.05);
+  const t = clock.elapsedTime;
+
+  // Pedaling drives wheels: crank + wheels share the same angular speed source (gear ratio 2:1)
+  const CRANK_SPEED = 2.0; // rad/s
+  const GEAR_RATIO = 2.2;
+  const _hip = new THREE.Vector3();
+  const _foot = new THREE.Vector3();
+  const _dir = new THREE.Vector3();
+  const _up = new THREE.Vector3(0, 1, 0);
+
+  for (const u of paradeUnits) {
+    // Crank spins; wheels spin GEAR_RATIO× faster (driven by the crank)
+    const dTheta = dt * CRANK_SPEED;
+    u.userData.crank.rotation.z -= dTheta;
+    for (const w of u.userData.wheels) w.rotation.z -= dTheta * GEAR_RATIO;
+
+    // Position feet at the current pedal locations; keep them upright
+    const theta = u.userData.crank.rotation.z;
+    const sinT = Math.sin(theta), cosT = Math.cos(theta);
+    // Left arm starts pointing +Y; after rotation: (-armLen·sinθ, armLen·cosθ)
+    const lX = -CRANK_ARM_LEN * sinT;
+    const lY = CRANK_ARM_LEN * cosT;
+    // Right arm starts pointing -Y; 180° opposite of left
+    const rX = CRANK_ARM_LEN * sinT;
+    const rY = -CRANK_ARM_LEN * cosT;
+
+    const bb = BOTTOM_BRACKET;
+    u.userData.feet[0].position.set(bb.x + lX + 0.18, bb.y + lY + FOOT_PAD_OFFSET_Y, PEDAL_Z_LEFT);
+    u.userData.feet[1].position.set(bb.x + rX + 0.18, bb.y + rY + FOOT_PAD_OFFSET_Y, PEDAL_Z_RIGHT);
+
+    // Stretch legs from hips to feet
+    for (let i = 0; i < 2; i++) {
+      _hip.copy(i === 0 ? HIP_LEFT : HIP_RIGHT);
+      _foot.copy(u.userData.feet[i].position);
+      // Leg ends a bit above the foot pad so it visually meets the ankle
+      _foot.y += 0.15;
+      _dir.subVectors(_hip, _foot);
+      const len = _dir.length();
+      const leg = u.userData.legs[i];
+      leg.position.copy(_hip);
+      _dir.normalize();
+      // Geometry's anchor is at the top (+Y end); rotate so its -Y axis points from hip toward foot
+      leg.quaternion.setFromUnitVectors(_up, _dir);
+      leg.scale.set(1, len, 1);
+    }
+
+    // Pelican rocks gently in sync with the pedal stroke (twice per crank revolution)
+    u.userData.pelican.position.y = 3.6 + Math.sin(theta * 2 + u.userData.bobPhase) * 0.12;
+    u.userData.pelican.rotation.z = Math.sin(theta * 2 + u.userData.bobPhase) * 0.04;
+    u.userData.flag.rotation.y = Math.sin(t * 3 + u.userData.bobPhase) * 0.25;
+    u.userData.fish.rotation.z = 0.15 + Math.sin(t * 5 + u.userData.bobPhase) * 0.12;
+
+    // Parade marches along X, looping
+    u.position.x += dt * 1.6;
+    if (u.position.x > 48) u.position.x = -48;
+  }
+
+  // Reeds gently sway
+  for (const reed of reeds) {
+    reed.rotation.z = Math.sin(t * 1.6 + reed.userData.sway) * 0.05;
+  }
+
+  // Clouds drift
+  for (const cloud of clouds) {
+    cloud.position.x += dt * cloud.userData.driftSpeed;
+    if (cloud.position.x > 90) cloud.position.x = -90;
+  }
+
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(animate);
+}
+
+// Resize
+addEventListener('resize', () => {
+  camera.aspect = innerWidth / innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+});
+
+// Kick off
+document.getElementById('loading').remove();
+animate();
+</script>
+</body>
+</html>
